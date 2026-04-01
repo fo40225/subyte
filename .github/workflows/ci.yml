@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  CMAKE_BUILD_TYPE: Release
+  action: build_and_test
+
+jobs:
+  build_linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ cmake
+
+      - name: Configure CMake
+        run: |
+          mkdir -p subyte/cmake-build
+          cd subyte/cmake-build
+          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+
+      - name: Build
+        run: |
+          cd subyte/cmake-build
+          cmake --build .
+
+      - name: Run tests
+        run: |
+          cd subyte/cmake-build
+          ctest --output-on-failure
+
+  build_windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          mkdir -p subyte/cmake-build
+          cd subyte/cmake-build
+          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+
+      - name: Build
+        run: |
+          cd subyte/cmake-build
+          cmake --build .
+
+      - name: Run tests
+        run: |
+          cd subyte/cmake-build
+          ctest --output-on-failure
+
+  build_macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install cmake
+
+      - name: Configure CMake
+        run: |
+          mkdir -p subyte/cmake-build
+          cd subyte/cmake-build
+          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+
+      - name: Build
+        run: |
+          cd subyte/cmake-build
+          cmake --build .
+
+      - name: Run tests
+        run: |
+          cd subyte/cmake-build
+          ctest --output-on-failure
