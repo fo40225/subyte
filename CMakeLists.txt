@@ -1,10 +1,27 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
 
 # Project configuration
-project(subyte VERSION 0.1.0 LANGUAGES CXX)
+project(subyte VERSION 0.0.2 LANGUAGES CXX)
+
+# Emit compile_commands.json so clangd and other tooling can resolve the
+# C++23 headers; without it editors fall back to a default standard and
+# report spurious errors for <stdfloat> and class-type template parameters.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
 
 # Option to build examples
 option(SUBYTE_BUILD_EXAMPLES "Build subyte examples" OFF)
+
+# Option to build tests (default ON when top-level project)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    option(SUBYTE_BUILD_TESTS "Build subyte tests" ON)
+else()
+    option(SUBYTE_BUILD_TESTS "Build subyte tests" OFF)
+endif()
+
+# Option for native architecture optimization
+option(SUBYTE_NATIVE_ARCH "Enable -march=native optimization" OFF)
 
 # Library type: header-only
 add_library(${PROJECT_NAME} INTERFACE)
@@ -13,11 +30,14 @@ add_library(${PROJECT_NAME} INTERFACE)
 add_library(subyte::subyte ALIAS subyte)
 
 # C++ standard
-#set(CMAKE_CXX_STANDARD 17)
-#set(CMAKE_CXX_STANDARD_REQUIRED ON)
-#set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++2c")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=native")
+target_compile_features(${PROJECT_NAME} INTERFACE cxx_std_23)
+
+# Native architecture optimization (opt-in only)
+if(SUBYTE_NATIVE_ARCH)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(${PROJECT_NAME} INTERFACE -march=native)
+    endif()
+endif()
 
 # Include directories
 target_include_directories(${PROJECT_NAME}
@@ -25,24 +45,6 @@ target_include_directories(${PROJECT_NAME}
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
-
-# Compiler warnings
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(${PROJECT_NAME}
-        INTERFACE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Wconversion
-            -Wsign-conversion
-    )
-elseif(MSVC)
-    target_compile_options(${PROJECT_NAME}
-        INTERFACE
-            /W4
-            /WX
-    )
-endif()
 
 # Installation rules
 include(GNUInstallDirs)
@@ -80,6 +82,12 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/subyteConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}
 )
+
+# Enable testing
+if(SUBYTE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 # Build examples if requested
 if(SUBYTE_BUILD_EXAMPLES)

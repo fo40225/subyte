@@ -1,10 +1,11 @@
 # CMake
+build/
 cmake-build/
-*.cmake
+cmake_install.cmake
+CTestTestfile.cmake
 CMakeCache.txt
 CMakeFiles/
 CMakeLists.txt.user
-cmake_install.cmake
 compile_commands.json
 Makefile
 

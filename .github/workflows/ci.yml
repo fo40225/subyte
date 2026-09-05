@@ -1,88 +1,204 @@
 name: CI
 
+# Manual trigger only - per repository owner requirement
 on:
-  push:
-    branches: [ main, develop ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
 
-env:
-  CMAKE_BUILD_TYPE: Release
-  action: build_and_test
-
 jobs:
-  build_linux:
-    runs-on: ubuntu-latest
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu x64 - gcc
+          - name: ubuntu-latest / gcc
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            generator_args: "-G Ninja"
+            install_deps: |
+              sudo apt-get update
+              sudo apt-get install -y build-essential cmake ninja-build
+
+          # ------------------------------------------------------------------
+          # DISABLED: every non-GCC target below is currently unbuildable.
+          #
+          # subyte needs the C++23 extended floating-point types std::float16_t
+          # and std::bfloat16_t (P1467R9). Verified first-hand, 2026-08:
+          #
+          #   Clang 21.1.8 / 22.1.2 - P1467R9 unimplemented. clang/www/cxx_status.html
+          #     says "No"; libc++ ships no <stdfloat> at all; the libc++ status table
+          #     lists P1467R9 with an empty Status field. Not a libc++-vs-libstdc++
+          #     issue: __STDCPP_FLOAT16_T__ comes from the compiler, and Clang never
+          #     defines it. Apple Clang lags mainline, so macOS is affected too.
+          #
+          #   MSVC 14.51 (VS 2026) - <stdfloat> exists but its entire body is
+          #     "_STD_BEGIN _STD_END". yvals_core.h lists P1467R9 as "only the
+          #     <stdfloat> header; we don't support any optional extended
+          #     floating-point types". Confirmed by running cl.exe 19.51.36256:
+          #     __STDCPP_FLOAT16_T__ and __STDCPP_BFLOAT16_T__ are undefined even
+          #     with /std:c++latest (_MSVC_LANG 202400).
+          #
+          # On these toolchains the build stops at subyte.hpp's guard with exactly
+          # one clear #error, which is the intended behaviour - but a CI job that
+          # can only ever fail is noise, so the targets are parked here rather than
+          # deleted. Re-enable by uncommenting; the Windows toolchain probe step
+          # below is already gated on runner.os and will resume with them.
+          #
+          # For real Windows coverage today, use mingw-w64 instead: GCC 13.2
+          # targeting x86_64-w64-mingw32 builds this library warning-free and
+          # passes 11/11 tests.
+          # ------------------------------------------------------------------
+
+          # # macOS Intel - Xcode clang
+          # - name: macos-26-intel / clang
+          #   os: macos-26-intel
+          #   cc: clang
+          #   cxx: clang++
+          #   generator_args: "-G Ninja"
+          #   install_deps: |
+          #     # Install CMake and Ninja if not present
+          #     brew list cmake &>/dev/null || brew install cmake
+          #     brew list ninja &>/dev/null || brew install ninja
+
+          # # macOS ARM64 - Xcode clang
+          # - name: macos-26 / clang
+          #   os: macos-26
+          #   cc: clang
+          #   cxx: clang++
+          #   generator_args: "-G Ninja"
+          #   install_deps: |
+          #     # Install CMake and Ninja if not present
+          #     brew list cmake &>/dev/null || brew install cmake
+          #     brew list ninja &>/dev/null || brew install ninja
+
+          # # Windows x64 - MSVC 2026
+          # - name: windows-2025-vs2026 / MSVC
+          #   os: windows-2025-vs2026
+          #   cc: ""
+          #   cxx: ""
+          #   generator_args: ""
+          #   msvc_arch: x64
+          #   install_deps: ""
+
+          # # Windows ARM64 - MSVC 2026
+          # - name: windows-11-vs2026-arm / MSVC
+          #   os: windows-11-vs2026-arm
+          #   cc: ""
+          #   cxx: ""
+          #   generator_args: ""
+          #   msvc_arch: arm64
+          #   install_deps: ""
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies
+        if: matrix.install_deps != ''
+        run: ${{ matrix.install_deps }}
+
+      # Toolchain probe - C++23 extended floating-point types support (Unix)
+      - name: Probe C++23 float16/bfloat16 support (Unix)
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y g++ cmake
+          echo "=== Compiler version ==="
+          ${{ matrix.cxx }} --version
+
+          echo ""
+          echo "=== C++23 extended floating-point types probe ==="
+
+          # Create a probe program
+          cat > "$RUNNER_TEMP/float_probe.cpp" << 'EOF'
+          #include <iostream>
+
+          int main() {
+          #ifdef __STDCPP_FLOAT16_T__
+              std::cout << "__STDCPP_FLOAT16_T__ is defined: " << __STDCPP_FLOAT16_T__ << std::endl;
+          #else
+              std::cout << "__STDCPP_FLOAT16_T__ is NOT defined" << std::endl;
+          #endif
+
+          #ifdef __STDCPP_BFLOAT16_T__
+              std::cout << "__STDCPP_BFLOAT16_T__ is defined: " << __STDCPP_BFLOAT16_T__ << std::endl;
+          #else
+              std::cout << "__STDCPP_BFLOAT16_T__ is NOT defined" << std::endl;
+          #endif
+              return 0;
+          }
+          EOF
+
+          # Compile and run the probe
+          ${{ matrix.cxx }} -std=c++23 "$RUNNER_TEMP/float_probe.cpp" -o "$RUNNER_TEMP/float_probe"
+          "$RUNNER_TEMP/float_probe"
+
+      # Toolchain probe - C++23 extended floating-point types support (Windows)
+      - name: Probe C++23 float16/bfloat16 support (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: cmd
+        run: |
+          echo === Locating Visual Studio toolchain ===
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSPATH=%%i
+          echo Visual Studio installation: %VSPATH%
+
+          echo.
+          echo === Initializing MSVC environment ===
+          call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.msvc_arch }}
+
+          echo.
+          echo === Compiler version ===
+          cl.exe 2>&1
+
+          echo.
+          echo === C++23 extended floating-point types probe ===
+
+          REM Create a probe program
+          (
+            echo #include ^<iostream^>
+            echo.
+            echo int main(^) {
+            echo #ifdef __STDCPP_FLOAT16_T__
+            echo     std::cout ^<^< "__STDCPP_FLOAT16_T__ is defined: " ^<^< __STDCPP_FLOAT16_T__ ^<^< std::endl;
+            echo #else
+            echo     std::cout ^<^< "__STDCPP_FLOAT16_T__ is NOT defined" ^<^< std::endl;
+            echo #endif
+            echo.
+            echo #ifdef __STDCPP_BFLOAT16_T__
+            echo     std::cout ^<^< "__STDCPP_BFLOAT16_T__ is defined: " ^<^< __STDCPP_BFLOAT16_T__ ^<^< std::endl;
+            echo #else
+            echo     std::cout ^<^< "__STDCPP_BFLOAT16_T__ is NOT defined" ^<^< std::endl;
+            echo #endif
+            echo     return 0;
+            echo }
+          ) > "%RUNNER_TEMP%\float_probe.cpp"
+
+          REM Compile and run the probe
+          cl.exe /std:c++latest /EHsc /Fe:"%RUNNER_TEMP%\float_probe.exe" "%RUNNER_TEMP%\float_probe.cpp"
+          "%RUNNER_TEMP%\float_probe.exe"
 
       - name: Configure CMake
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
         run: |
-          mkdir -p subyte/cmake-build
-          cd subyte/cmake-build
-          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+          cmake -S . -B build \
+            ${{ matrix.generator_args }} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSUBYTE_BUILD_TESTS=ON \
+            -DSUBYTE_BUILD_EXAMPLES=ON
 
       - name: Build
+        shell: bash
         run: |
-          cd subyte/cmake-build
-          cmake --build .
+          cmake --build build --config Release --parallel
 
       - name: Run tests
+        shell: bash
         run: |
-          cd subyte/cmake-build
-          ctest --output-on-failure
-
-  build_windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Configure CMake
-        run: |
-          mkdir -p subyte/cmake-build
-          cd subyte/cmake-build
-          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-
-      - name: Build
-        run: |
-          cd subyte/cmake-build
-          cmake --build .
-
-      - name: Run tests
-        run: |
-          cd subyte/cmake-build
-          ctest --output-on-failure
-
-  build_macos:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          brew install cmake
-
-      - name: Configure CMake
-        run: |
-          mkdir -p subyte/cmake-build
-          cd subyte/cmake-build
-          cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-
-      - name: Build
-        run: |
-          cd subyte/cmake-build
-          cmake --build .
-
-      - name: Run tests
-        run: |
-          cd subyte/cmake-build
-          ctest --output-on-failure
+          ctest --test-dir build --output-on-failure --build-config Release

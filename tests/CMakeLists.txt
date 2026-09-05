@@ -1,34 +1,60 @@
 # Test configuration for subyte
-cmake_minimum_required(VERSION 3.15)
 
-# Enable CTest
-enable_testing()
-
-# Add test executable
-add_executable(subyte_tests
-    test_main.cpp
-    # Add more test files here
-)
-
-# Set C++ standard
-#set_target_properties(subyte_tests PROPERTIES
-#    CXX_STANDARD 17
-#    CXX_STANDARD_REQUIRED ON
-#    CXX_EXTENSIONS OFF
-#)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++2c")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=native")
-set_target_properties(subyte_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
-
-# Link with subyte library
-target_link_libraries(subyte_tests PRIVATE subyte)
-
-# Compiler warnings
+# Define warning flags
+set(SUBYTE_WARNING_FLAGS "")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(subyte_tests PRIVATE -Wall -Wextra -Wpedantic)
+    set(SUBYTE_WARNING_FLAGS
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Wsign-conversion
+    )
 elseif(MSVC)
-    target_compile_options(subyte_tests PRIVATE /W4)
+    # /utf-8: the test sources quote design.md's notation (section signs,
+    # arrows, inequality symbols); without this MSVC decodes them with the
+    # system code page and warns C4819.
+    set(SUBYTE_WARNING_FLAGS /W4 /utf-8)
 endif()
 
-# Add CTest test
-add_test(NAME subyte_tests COMMAND subyte_tests)
+# List of test source files (one executable per test)
+set(TEST_SOURCES
+    test_version.cpp
+    test_layout.cpp
+    test_config.cpp
+    test_decode.cpp
+    test_encode_rounding.cpp
+    test_encode_special.cpp
+    test_roundtrip.cpp
+    test_traits.cpp
+    test_limits.cpp
+    test_conversions.cpp
+    test_predefined.cpp
+)
+
+# Create one executable per test file
+foreach(test_source ${TEST_SOURCES})
+    # Extract test name from filename (remove .cpp extension)
+    get_filename_component(test_name ${test_source} NAME_WE)
+
+    # Create executable
+    add_executable(${test_name} ${test_source})
+
+    # Link with subyte library
+    target_link_libraries(${test_name} PRIVATE subyte::subyte)
+
+    # Apply warning flags privately
+    target_compile_options(${test_name} PRIVATE ${SUBYTE_WARNING_FLAGS})
+
+    # Raise constexpr budget for large compile-time lookup tables
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${test_name} PRIVATE -fconstexpr-ops-limit=335544320)
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(${test_name} PRIVATE -fconstexpr-steps=335544320)
+    elseif(MSVC)
+        target_compile_options(${test_name} PRIVATE /constexpr:steps335544320)
+    endif()
+
+    # Register with CTest
+    add_test(NAME ${test_name} COMMAND ${test_name})
+endforeach()
